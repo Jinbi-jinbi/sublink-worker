@@ -3,6 +3,7 @@ import { ProxyParser } from '../parsers/index.js';
 import { convertYamlProxyToObject } from '../parsers/convertYamlProxyToObject.js';
 import { tryDecodeSubscriptionLines } from '../utils.js';
 import { ClashConfigBuilder } from '../builders/ClashConfigBuilder.js';
+import { PREDEFINED_RULE_SETS, UNIFIED_RULES } from '../config/rules.js';
 import { ServiceError } from './errors.js';
 import { assertCombinedConfigured, resolveCombinedSettings } from './combinedSettings.js';
 
@@ -42,20 +43,22 @@ export class CombinedSubscriptionError extends ServiceError {
 export async function getCombinedSubscription(settings, deps = {}) {
     const resolved = resolveCombinedSettings(settings);
     assertCombinedConfigured(resolved);
+    const selectedRules = normalizeSelectedRules(deps.selectedRules);
+    const requestDeps = { ...deps, selectedRules };
 
     if (resolved.cacheTtlSeconds === 0) {
         // Await here so a synchronous config error is observed by this call instead of
         // surfacing as a transient unhandled rejection from the adopted promise.
-        return await buildCombinedConfig(resolved, deps);
+        return await buildCombinedConfig(resolved, requestDeps);
     }
 
     const now = Date.now();
-    const key = createCacheKey(resolved);
+    const key = createCacheKey(resolved, selectedRules);
     if (combinedCache && combinedCache.key === key && combinedCache.expiresAt > now) {
         return await combinedCache.promise;
     }
 
-    const promise = buildCombinedConfig(resolved, deps);
+    const promise = buildCombinedConfig(resolved, requestDeps);
     combinedCache = {
         key,
         expiresAt: now + resolved.cacheTtlSeconds * 1000,
@@ -76,7 +79,7 @@ export function clearCombinedSubscriptionCache() {
     combinedCache = null;
 }
 
-async function buildCombinedConfig(settings, { logger = console, fetchImpl = globalThis.fetch } = {}) {
+async function buildCombinedConfig(settings, { logger = console, fetchImpl = globalThis.fetch, selectedRules = PREDEFINED_RULE_SETS.minimal } = {}) {
     const vmessUrl = assertAllowedSubscriptionUrl(settings.vmessUrl, 'COMBINED_VMESS_SUB_URL');
     const xuiUrl = assertAllowedSubscriptionUrl(settings.xuiUrl, 'COMBINED_XUI_SUB_URL');
     const requestOptions = {
@@ -122,14 +125,25 @@ async function buildCombinedConfig(settings, { logger = console, fetchImpl = glo
     }
 
     const xuiParsed = await parseSubscriptionNodes(xuiContent, '3X-UI');
-    const vlessNodes = xuiParsed.proxies.filter(proxy => proxy?.type === 'vless');
-    const hysteria2Nodes = xuiParsed.proxies.filter(proxy => proxy?.type === 'hysteria2');
-    if (vlessNodes.length === 0 && hysteria2Nodes.length === 0) {
+    const vlessCandidates = xuiParsed.proxies.filter(proxy => proxy?.type === 'vless');
+    const hysteria2Candidates = xuiParsed.proxies.filter(proxy => proxy?.type === 'hysteria2');
+    if (vlessCandidates.length === 0 && hysteria2Candidates.length === 0) {
         throw new CombinedSubscriptionError('3X-UI subscription does not contain any VLESS or Hysteria2 nodes', 502);
+    }
+    if (vlessCandidates.length > 1) {
+        warnings.push(`3X-UI subscription contained ${vlessCandidates.length} VLESS nodes; only the first was kept`);
+    }
+    if (hysteria2Candidates.length > 1) {
+        warnings.push(`3X-UI subscription contained ${hysteria2Candidates.length} Hysteria2 nodes; only the first was kept`);
     }
     if (xuiParsed.failedLines > 0) {
         warnings.push(`3X-UI subscription contained ${xuiParsed.failedLines} line(s) that could not be parsed`);
     }
+
+    // The combined feed is defined as 50 VMess + one VLESS + one HY2; extra XUI
+    // entries would otherwise silently change the node count.
+    const vlessNodes = vlessCandidates.slice(0, 1);
+    const hysteria2Nodes = hysteria2Candidates.slice(0, 1);
 
     const usedNames = new Set();
     const vmessItems = vmessNodes.map((node, index) => ({
@@ -156,7 +170,7 @@ async function buildCombinedConfig(settings, { logger = console, fetchImpl = glo
 
     const builder = new ClashConfigBuilder(
         '',
-        'minimal',
+        selectedRules,
         [],
         null,
         BUILDER_LANG,
@@ -544,14 +558,45 @@ function isPrivateHostname(hostname) {
         || (a === 192 && b === 168);
 }
 
-function createCacheKey(settings) {
+function normalizeSelectedRules(value) {
+    let requested;
+
+    if (Array.isArray(value)) {
+        requested = value;
+    } else if (typeof value === 'string' && value.trim()) {
+        const trimmed = value.trim();
+        if (PREDEFINED_RULE_SETS[trimmed]) {
+            requested = PREDEFINED_RULE_SETS[trimmed];
+        } else {
+            try {
+                const parsed = JSON.parse(trimmed);
+                requested = Array.isArray(parsed) ? parsed : trimmed.split(',');
+            } catch {
+                requested = trimmed.split(',');
+            }
+        }
+    } else {
+        requested = PREDEFINED_RULE_SETS.minimal;
+    }
+
+    const knownNames = new Set(UNIFIED_RULES.map(rule => rule.name));
+    const names = requested
+        .map(name => (typeof name === 'string' ? name.trim() : ''))
+        .filter(name => knownNames.has(name));
+
+    const uniqueNames = [...new Set(names)];
+    return uniqueNames.length > 0 ? uniqueNames : PREDEFINED_RULE_SETS.minimal.slice();
+}
+
+function createCacheKey(settings, selectedRules) {
     const source = [
         CACHE_KEY_VERSION,
         settings.vmessUrl,
         settings.xuiUrl,
         settings.expectedVmessCount,
         settings.fetchTimeoutMs,
-        settings.maxResponseBytes
+        settings.maxResponseBytes,
+        [...selectedRules].sort().join(',')
     ].join('|');
 
     let hash = 0x811c9dc5;

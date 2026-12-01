@@ -16,6 +16,7 @@ import { ShortLinkService } from '../services/shortLinkService.js';
 import { ConfigStorageService } from '../services/configStorageService.js';
 import { getCombinedSubscription } from '../services/combinedSubscriptionService.js';
 import { readCombinedEnv, resolveCombinedSettings, verifyCombinedToken } from '../services/combinedSettings.js';
+import { renderCombinedProfilePage } from '../pages/combinedProfilePage.js';
 import { ServiceError, MissingDependencyError } from '../services/errors.js';
 import { normalizeRuntime } from '../runtime/runtimeConfig.js';
 import { PREDEFINED_RULE_SETS, SING_BOX_CONFIG, SING_BOX_CONFIG_V1_11, generateSubconverterConfig } from '../config/index.js';
@@ -178,27 +179,40 @@ export function createApp(bindings = {}) {
     app.get('/combined/:token', async (c) => {
         try {
             // Cloudflare app instances are reused across requests, so env must be read per request.
-            const envSettings = readCombinedEnv(c.env);
-            const settings = resolveCombinedSettings({ ...runtime.combined, ...envSettings });
+            const settings = getCombinedRequestSettings(c, runtime);
 
-            if (!settings.token) {
-                throw new ServiceError('Combined subscription is not configured (missing COMBINED_SUB_TOKEN)', 500);
-            }
             if (!verifyCombinedToken(settings.token, c.req.param('token'))) {
                 return c.text('Forbidden', 403);
             }
 
-            const result = await getCombinedSubscription(settings, { logger: runtime.logger });
+            const selectedRules = parseSelectedRules(c.req.query('selectedRules'));
+            const profileName = normalizeProfileName(c.req.query('name'));
+            const result = await getCombinedSubscription(settings, { logger: runtime.logger, selectedRules });
             const headers = {
                 'Content-Type': 'text/yaml; charset=utf-8',
                 'Cache-Control': `private, max-age=${settings.cacheTtlSeconds}`,
                 'X-Combined-Vmess-Count': String(result.counts.vmess),
                 'X-Combined-Total-Count': String(result.counts.total)
             };
+            if (profileName) {
+                headers['Content-Disposition'] = buildContentDisposition(profileName);
+            }
             if (result.warnings.length > 0) {
                 headers.Warning = buildCombinedWarning(result.warnings);
             }
             return c.text(result.yaml, 200, headers);
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    app.get('/combined/:token/ui', (c) => {
+        try {
+            const settings = getCombinedRequestSettings(c, runtime);
+            if (!verifyCombinedToken(settings.token, c.req.param('token'))) {
+                return c.text('Forbidden', 403);
+            }
+            return c.html(renderCombinedProfilePage());
         } catch (error) {
             return handleError(c, error, runtime.logger);
         }
@@ -611,4 +625,31 @@ function buildCombinedWarning(warnings) {
     const message = warnings.join('; ').replace(/[\r\n]+/g, ' ').replace(/["\\]/g, "'");
     const truncated = message.length > 380 ? `${message.slice(0, 377)}...` : message;
     return `199 - "${truncated}"`;
+}
+
+function getCombinedRequestSettings(c, runtime) {
+    const envSettings = readCombinedEnv(c.env);
+    const settings = resolveCombinedSettings({ ...runtime.combined, ...envSettings });
+    if (!settings.token) {
+        throw new ServiceError('Combined subscription is not configured (missing COMBINED_SUB_TOKEN)', 500);
+    }
+    return settings;
+}
+
+function normalizeProfileName(raw) {
+    if (!raw) {
+        return '';
+    }
+    return String(raw)
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[\\/:*?"<>|]/g, ' ')
+        .trim()
+        .slice(0, 80);
+}
+
+function buildContentDisposition(name) {
+    const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'combined';
+    const encoded = encodeURIComponent(`${name}.yaml`)
+        .replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `attachment; filename="${ascii}.yaml"; filename*=UTF-8''${encoded}`;
 }

@@ -481,4 +481,80 @@ describe('combined subscription', () => {
         expect(response.status).toBe(502);
         expect(await response.text()).toContain('does not contain any supported nodes');
     });
+
+    it('applies selectedRules from the query string', async () => {
+        vi.stubGlobal('fetch', createFetchMock());
+        const { app } = createTestApp();
+        const rules = encodeURIComponent(JSON.stringify(['Streaming']));
+
+        const response = await app.request(`http://localhost/combined/${TOKEN}?selectedRules=${rules}`);
+        expect(response.status).toBe(200);
+
+        const text = await response.text();
+        expect(text).toContain('netflix');
+    });
+
+    it('sets a content-disposition display name for imported profiles', async () => {
+        vi.stubGlobal('fetch', createFetchMock());
+        const { app } = createTestApp();
+        const name = encodeURIComponent('看视频');
+
+        const response = await app.request(`http://localhost/combined/${TOKEN}?name=${name}`);
+        expect(response.status).toBe(200);
+
+        const disposition = response.headers.get('content-disposition');
+        expect(disposition).toContain('attachment;');
+        expect(disposition).toContain(encodeURIComponent('看视频.yaml'));
+    });
+
+    it('serves the combined profile UI', async () => {
+        vi.stubGlobal('fetch', createFetchMock());
+        const { app } = createTestApp();
+
+        const response = await app.request(`http://localhost/combined/${TOKEN}/ui`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('text/html');
+
+        const html = await response.text();
+        expect(html).toContain('看视频订阅');
+        expect(html).toContain('Streaming');
+        expect(html).toContain('Hysteria2');
+    });
+
+    it('rejects the combined profile UI with a wrong token', async () => {
+        vi.stubGlobal('fetch', createFetchMock());
+        const { app } = createTestApp();
+
+        const response = await app.request('http://localhost/combined/wrong-token/ui');
+        expect(response.status).toBe(403);
+    });
+
+    it('keeps only the first VLESS and HY2 node and warns about extras', async () => {
+        const xuiProxies = buildXuiProxies();
+        xuiProxies.push(
+            { ...xuiProxies[1], server: '203.0.113.11', uuid: 'aaaaaaaa-2222-4333-8444-555555555555' },
+            { ...xuiProxies[2], server: '198.51.100.21', password: 'another-secret' }
+        );
+        vi.stubGlobal('fetch', createFetchMock(buildSubscriptions({ xuiProxies })));
+        const { app } = createTestApp();
+
+        const response = await requestCombined(app);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('x-combined-total-count')).toBe('52');
+        expect(response.headers.get('warning')).toContain('only the first was kept');
+    });
+
+    it('does not reuse a cached config across different rule sets', async () => {
+        const fetchMock = createFetchMock();
+        vi.stubGlobal('fetch', fetchMock);
+        const { app } = createTestApp({ cacheTtlSeconds: 300 });
+        const minimal = encodeURIComponent(JSON.stringify(['Location:CN', 'Private']));
+        const streaming = encodeURIComponent(JSON.stringify(['Streaming']));
+
+        await app.request(`http://localhost/combined/${TOKEN}?selectedRules=${minimal}`);
+        await app.request(`http://localhost/combined/${TOKEN}?selectedRules=${streaming}`);
+        await app.request(`http://localhost/combined/${TOKEN}?selectedRules=${streaming}`);
+
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
 });

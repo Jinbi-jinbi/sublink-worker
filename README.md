@@ -77,6 +77,16 @@ Sing-Box • Clash • Xray/V2Ray • Surge
 - The optimized IPs are never re-generated or replaced by this route.
 - Output is cached per Worker isolate for `COMBINED_CACHE_TTL_SECONDS` (default 300) and served with `Cache-Control: private, max-age=<ttl>`.
 
+### Scenario profiles
+
+Open `https://<worker-host>/combined/<COMBINED_SUB_TOKEN>/ui` to build scenario-specific links from the same node set:
+
+- Pick any combination of the unified rule categories, or start from the **Streaming** / **Download** / **All** / **Minimal** presets.
+- The page generates `/combined/<token>?selectedRules=["Streaming","Youtube"]&name=Video` links.
+- `selectedRules` only accepts names from the built-in rule catalog; unknown names are ignored.
+- `name` is returned as a `Content-Disposition` filename so clients that honor it can show the profile name on import.
+- Node merging is unchanged: the result is still 50 VMess + 1 VLESS + 1 Hysteria2.
+
 ### Configuration
 
 | Variable | Required | Default | Description |
