@@ -21,6 +21,7 @@
  * @property {AssetFetcher | null} [assetFetcher]
  * @property {Console} [logger]
  * @property {RuntimeConfig} [config]
+ * @property {Object} [combined] - Combined subscription settings
  */
 
 const DEFAULTS = {
@@ -41,6 +42,7 @@ export function normalizeRuntime(runtime = {}) {
         config: {
             configTtlSeconds: runtime.config?.configTtlSeconds ?? DEFAULTS.configTtlSeconds,
             shortLinkTtlSeconds: runtime.config?.shortLinkTtlSeconds ?? null
-        }
+        },
+        combined: runtime.combined && typeof runtime.combined === 'object' ? runtime.combined : {}
     };
 }

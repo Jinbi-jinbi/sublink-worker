@@ -30,7 +30,10 @@ export function convertYamlProxyToObject(p) {
                 ? {
                     enabled: true,
                     server_name: p.servername || p.sni,
-                    insecure: !!p['skip-cert-verify']
+                    insecure: !!p['skip-cert-verify'],
+                    ...(p['client-fingerprint']
+                        ? { utls: { enabled: true, fingerprint: p['client-fingerprint'] } }
+                        : {})
                 }
                 : { enabled: false };
             const transport = (() => {

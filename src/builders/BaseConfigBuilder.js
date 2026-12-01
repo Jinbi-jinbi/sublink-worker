@@ -18,13 +18,33 @@ export class BaseConfigBuilder {
         this.providerNodeNames = [];  // node names from provider subscriptions, for country enumeration only
         this.autoProviderDescriptors = undefined;
         this.subscriptionUserinfo = undefined;
+        this.extraProxyGroups = [];
     }
 
     async build() {
         const customItems = await this.parseCustomItems();
-        this.addCustomItems(customItems);
+        // Await here so formatConfig errors are observed by the caller immediately.
+        return await this.buildFromParsedItems(customItems);
+    }
+
+    /**
+     * Build from already-parsed internal proxy objects, bypassing input parsing.
+     * Aggregated subscriptions use this so remote sources stay inline nodes.
+     * @param {Array} parsedItems - Internal proxy objects with a tag
+     * @returns {string} Formatted configuration
+     */
+    async buildFromParsedItems(parsedItems = []) {
+        this.addCustomItems(Array.isArray(parsedItems) ? parsedItems : []);
         this.addSelectors();
         return this.formatConfig();
+    }
+
+    /**
+     * Register additional protocol groups created after node selection.
+     * @param {Array<{name: string, proxies: string[], type?: string}>} groups
+     */
+    setExtraProxyGroups(groups) {
+        this.extraProxyGroups = Array.isArray(groups) ? groups : [];
     }
 
     async parseCustomItems() {
@@ -376,6 +396,10 @@ export class BaseConfigBuilder {
         throw new Error('addFallBackGroup must be implemented in child class');
     }
 
+    addExtraProxyGroups(proxyList) {
+        // Default: no-op. Builders with proxy-group support implement this.
+    }
+
     addCountryGroups() {
         throw new Error('addCountryGroups must be implemented in child class');
     }
@@ -401,6 +425,7 @@ export class BaseConfigBuilder {
         if (this.groupByCountry) {
             this.addCountryGroups();
         }
+        this.addExtraProxyGroups(proxyList);
         this.addOutboundGroups(outbounds, proxyList);
         this.addCustomRuleGroups(proxyList);
         this.addFallBackGroup(proxyList);

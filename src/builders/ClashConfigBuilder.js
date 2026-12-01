@@ -478,6 +478,52 @@ export class ClashConfigBuilder extends BaseConfigBuilder {
         this.config['proxy-groups'].push(group);
     }
 
+    /**
+     * Add caller-supplied protocol groups after node selection exists.
+     * Members are filtered to real proxies so no group can reference a missing node.
+     * @param {string[]} proxyList - Current proxy names
+     */
+    addExtraProxyGroups(proxyList) {
+        const descriptors = Array.isArray(this.extraProxyGroups) ? this.extraProxyGroups : [];
+        if (descriptors.length === 0) {
+            return;
+        }
+
+        const available = new Set(proxyList);
+        const existing = new Set(
+            (this.config['proxy-groups'] || [])
+                .map(group => normalizeGroupName(group?.name))
+                .filter(Boolean)
+        );
+
+        descriptors.forEach(descriptor => {
+            const name = typeof descriptor?.name === 'string' ? descriptor.name.trim() : '';
+            if (!name) {
+                return;
+            }
+            const normalized = normalizeGroupName(name);
+            if (existing.has(normalized)) {
+                return;
+            }
+
+            const members = uniqueNames((descriptor.proxies || []).filter(member => available.has(member)));
+            if (members.length === 0) {
+                return;
+            }
+
+            const type = descriptor.type || 'select';
+            const group = { name, type, proxies: members };
+            if (type === 'url-test' || type === 'fallback' || type === 'load-balance') {
+                group.url = 'https://www.gstatic.com/generate_204';
+                group.interval = 300;
+                group.lazy = false;
+            }
+
+            this.config['proxy-groups'].push(group);
+            existing.add(normalized);
+        });
+    }
+
     addCountryGroups() {
         const proxies = this.getProxies();
         const countryGroups = groupProxiesByCountry(proxies, {

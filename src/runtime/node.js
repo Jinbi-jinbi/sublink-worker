@@ -3,6 +3,7 @@ import { createFileAssetFetcher } from '../adapters/assets/fileAssetFetcher.js';
 import { UpstashKVAdapter } from '../adapters/kv/upstashKv.js';
 import { MemoryKVAdapter } from '../adapters/kv/memoryKv.js';
 import { RedisKVAdapter } from '../adapters/kv/redisKv.js';
+import { readCombinedEnv } from '../services/combinedSettings.js';
 
 export function createNodeRuntime(env = process.env) {
     return {
@@ -12,7 +13,8 @@ export function createNodeRuntime(env = process.env) {
         config: {
             configTtlSeconds: parseNumber(env.CONFIG_TTL_SECONDS) ?? undefined,
             shortLinkTtlSeconds: parseNumber(env.SHORT_LINK_TTL_SECONDS) || null
-        }
+        },
+        combined: readCombinedEnv(env)
     };
 }
 

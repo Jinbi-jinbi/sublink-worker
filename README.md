@@ -67,6 +67,44 @@ Sing-Box • Clash • Xray/V2Ray • Surge
 - Multi-language support (Chinese, English, Persian, Russian)
 - Web interface with predefined rule sets and customizable policy groups
 
+## 🔗 Combined Mihomo Subscription
+
+`GET /combined/:token` merges one Cloudflare-optimized VMess subscription with a 3X-UI Mihomo subscription and returns a single Mihomo YAML for Clash Verge Rev.
+
+- All VMess nodes come from the optimized source unchanged; only their display names are normalized (`VMess-US-01` …).
+- The 3X-UI source contributes only VLESS and Hysteria2; its VMess nodes are filtered out to avoid duplicates.
+- VLESS REALITY (`public-key`, `short-id`, SNI, fingerprint, flow) and Hysteria2 (`password`, SNI, ALPN, obfs, up/down, receive window) keep their original parameters.
+- The optimized IPs are never re-generated or replaced by this route.
+- Output is cached per Worker isolate for `COMBINED_CACHE_TTL_SECONDS` (default 300) and served with `Cache-Control: private, max-age=<ttl>`.
+
+### Configuration
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `COMBINED_VMESS_SUB_URL` | yes | — | HTTPS URL of the optimized VMess subscription |
+| `COMBINED_XUI_SUB_URL` | yes | — | HTTPS URL of the 3X-UI Mihomo subscription |
+| `COMBINED_SUB_TOKEN` | yes | — | URL-safe token used as `/combined/:token` |
+| `EXPECTED_VMESS_COUNT` | no | `50` | Expected VMess node count; a mismatch adds a `Warning` header |
+| `COMBINED_FETCH_TIMEOUT_MS` | no | `10000` | Upstream fetch timeout (1000–60000) |
+| `COMBINED_MAX_RESPONSE_BYTES` | no | `2097152` | Per-source response limit (1 KiB–10 MiB) |
+| `COMBINED_CACHE_TTL_SECONDS` | no | `300` | In-memory cache TTL; `0` disables caching (0–3600) |
+
+Both subscription URLs must use HTTPS. Private, loopback, and link-local hosts are rejected; the route never accepts a subscription URL from query parameters.
+
+### Deploy on Cloudflare Workers
+
+```bash
+wrangler secret put COMBINED_VMESS_SUB_URL
+wrangler secret put COMBINED_XUI_SUB_URL
+wrangler secret put COMBINED_SUB_TOKEN
+# Optional: set EXPECTED_VMESS_COUNT in wrangler.toml [vars] or as a secret
+npm run deploy
+```
+
+Then import `https://<worker-host>/combined/<COMBINED_SUB_TOKEN>` in Clash Verge Rev. The response uses `text/yaml; charset=utf-8` and includes the standard rule providers and policy groups, plus `VMess 优选 IP`, `VLESS Reality`, and `Hysteria2 UDP` groups.
+
+For local Node.js/Vercel deployments, set the same variables in the process environment.
+
 ## 🤝 Contributing
 
 Issues and Pull Requests are welcome to improve this project.

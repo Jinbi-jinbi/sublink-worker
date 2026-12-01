@@ -3,6 +3,7 @@ import { createFileAssetFetcher } from '../adapters/assets/fileAssetFetcher.js';
 import { UpstashKVAdapter } from '../adapters/kv/upstashKv.js';
 import { MemoryKVAdapter } from '../adapters/kv/memoryKv.js';
 import { RedisKVAdapter } from '../adapters/kv/redisKv.js';
+import { readCombinedEnv } from '../services/combinedSettings.js';
 
 export function createVercelRuntime(env = process.env) {
     return {
@@ -12,7 +13,8 @@ export function createVercelRuntime(env = process.env) {
         config: {
             configTtlSeconds: undefined,
             shortLinkTtlSeconds: null
-        }
+        },
+        combined: readCombinedEnv(env)
     };
 }
 
